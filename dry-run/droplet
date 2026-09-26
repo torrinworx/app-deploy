@@ -1,0 +1,107 @@
+#!/usr/bin/env bash
+# Stands in for every command that reaches the droplet or changes it, during DRY_RUN=1: each name
+# in this directory is a link to this file. Each call is printed and logged to DRY_RUN_LOG with
+# the scratch root taken out, so the log reads as the real droplet would see it. What the droplet
+# would then do happens under DROPLET_ROOT: ssh runs its command there, scp copies there.
+#
+# Every remote command runs with on-droplet/ first on its PATH, so what the droplet runs (npm, node,
+# useradd, journalctl and the rest named there) is logged too, and with on-droplet/home as HOME, so
+# `. ~/.nvm/nvm.sh` finds a stand-in.
+#
+# DRY_RUN_ACTIVE (unit names) says which units answer `systemctl is-active`; DRY_RUN_CERTBOT_FAIL=1
+# has certbot fail; DRY_RUN_HEALTH_FAIL=1 has /api/health answer nothing. The tests play
+# scenarios with them.
+set -euo pipefail
+
+R="${DROPLET_ROOT:?the dry run needs DROPLET_ROOT}"
+LOG="${DRY_RUN_LOG:?the dry run needs DRY_RUN_LOG}"
+name="$(basename "$0")"
+
+say() { printf '%s\n' "${1//"$R"/}" | tee -a "$LOG" | sed 's/^/+ /' >&2; }
+quoted() { local out; out="$(printf '%q ' "$@")"; echo "${out% }"; }
+# The droplet's paths, moved under the scratch root before anything runs.
+rooted() { sed -E "s#(^|[^[:alnum:]_./-])/(var/www|tmp|etc|opt)/#\1$R/\2/#g"; }
+# An env file piped over ssh keeps its names and none of its values: the port lines as they are,
+# every other value that is set replaced by a placeholder, so a check for an empty key still works.
+played_env() { sed -E '/^([A-Z_]*PORT|BUILD_[A-Z]+)=/b; s/^([A-Za-z_][A-Za-z0-9_]*)=.+$/\1=played/'; }
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+remote() { PATH="$HERE/on-droplet:$PATH" HOME="$HERE/on-droplet/home" bash -c "$@"; }
+
+case "$name" in
+ssh)
+	opts=() host="" tunnel=0
+	while [[ $# -gt 0 ]]; do
+		case "$1" in
+		-[bcDEeFIiJLlmOopQRSWw]) opts+=("$1" "$2"); [[ "$1" != "-L" ]] || tunnel=1; shift 2 ;;
+		-N) opts+=("$1"); tunnel=1; shift ;;
+		-*) opts+=("$1"); shift ;;
+		*) host="$1"; shift; break ;;
+		esac
+	done
+	cmd="$*"
+	if [[ "$cmd" == *"bash -s" ]]; then
+		script="$(cat)"
+		say "$(quoted ssh "${opts[@]}" "$host") <remote script: $cmd>"
+		while IFS= read -r line; do say "  | $line"; done <<< "$script"
+		(( tunnel )) || rooted <<< "$script" | remote "$(rooted <<< "$cmd")"
+	elif [[ "$cmd" == *$'\n'* ]]; then
+		say "$(quoted ssh "${opts[@]}" "$host") <remote script>"
+		while IFS= read -r line; do say "  | $line"; done <<< "$cmd"
+		(( tunnel )) || remote "$(rooted <<< "$cmd")"
+	elif [[ "$cmd" == "cat > "*".env"* ]]; then
+		say "$(quoted ssh "${opts[@]}" "$host") $cmd"
+		played_env | remote "$(rooted <<< "$cmd")"
+	else
+		say "$(quoted ssh "${opts[@]}" "$host")${cmd:+ $cmd}"
+		[[ -z "$cmd" ]] || (( tunnel )) || remote "$(rooted <<< "$cmd")" < /dev/null
+	fi
+	;;
+scp)
+	say "$(quoted scp "$@")"
+	src="${*: -2:1}" dest="${*: -1}"
+	dest="$R${dest#*:}"
+	mkdir -p "$(dirname "$dest")"
+	# The droplet copy keeps no secrets: of an env file, only the lines setup.sh reads.
+	if [[ "$src" == *.zip ]]; then cp "$src" "$dest"; else grep -E '^[A-Z_]*PORT=' "$src" > "$dest" || true; fi
+	;;
+curl)
+	say "$(quoted curl "$@")"
+	url="${*: -1}"
+	# A healthy app: the build on /api/health, a refused unauthenticated /api/mcp, and headers that
+	# name the origin asked for when they are asked for (-D -).
+	if [[ "$url" == */api/health ]]; then
+		[[ "${DRY_RUN_HEALTH_FAIL:-}" != "1" ]] || exit 7
+		printf '{"ok":true,"info":{"build":"%s"}}' "${BUILD_ID:-}"
+	elif [[ "$url" == */api/mcp ]]; then
+		printf '401'
+	elif [[ " $* " == *" -D - "* ]]; then
+		origin="$(sed -E 's#^(https?://[^/]+).*#\1#' <<< "$url")"
+		printf 'HTTP/1.1 200 OK\r\ncontent-security-policy: script-src %s\r\n\r\n' "$origin"
+	else
+		printf '{"ok":true,"info":{"build":"%s"}}' "${BUILD_ID:-}"
+	fi
+	;;
+systemctl)
+	say "$(quoted systemctl "$@")"
+	if [[ "${1:-}" == "is-active" ]]; then
+		[[ " ${DRY_RUN_ACTIVE:-} " == *" ${*: -1} "* ]] || exit 3
+	elif [[ "${1:-}" == "cat" ]]; then
+		[[ -f "$R/etc/systemd/system/${*: -1}" ]] || exit 1
+	fi
+	;;
+certbot)
+	say "$(quoted certbot "$@")"
+	[[ "${DRY_RUN_CERTBOT_FAIL:-}" != "1" ]] || exit 1
+	while [[ $# -gt 0 && "$1" != "-d" ]]; do shift; done
+	mkdir -p "$R/etc/letsencrypt/live/$2"
+	touch "$R/etc/letsencrypt/live/$2/fullchain.pem" "$R/etc/letsencrypt/live/$2/privkey.pem"
+	;;
+nginx)
+	say "$(quoted nginx "$@")"
+	# A real droplet defines this format; a setup that checks for it finds it.
+	[[ "${1:-}" != "-T" ]] || echo "    log_format stats_json escape=json '{}';"
+	;;
+*)
+	say "$(quoted "$name" "$@")"
+	;;
+esac
