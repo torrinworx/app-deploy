@@ -39,6 +39,10 @@ PREV_DIR="${DEPLOY_DIR}.prev"
 # NGINX_HARDEN=1: nginx restarts when it dies, and a reload also starts a stopped one.
 NGINX_RELOAD=reload
 [[ "${NGINX_HARDEN:-}" != "1" ]] || NGINX_RELOAD=reload-or-restart
+# HTTP/2 for a TLS site, on the line nginx reads from 1.25.1; an older nginx fails its config test
+# on that line, so it keeps HTTP/1.1. It goes at the end of a listen line, and a hook's TLS block can use it.
+NGINX_HTTP2=""
+if printf '%s\n' 1.25.1 "$(nginx -v 2>&1 | sed -n 's|.*nginx/\([0-9.]*\).*|\1|p')" | sort -V -C 2>/dev/null; then NGINX_HTTP2=$'\n    http2 on;'; fi
 
 # The setup hook's steps, where it has them: before_stop, before_release (the service is stopped),
 # after_install (the release is in place with its dependencies), after_service, write_tls_site.
@@ -225,7 +229,7 @@ if declare -F write_tls_site > /dev/null; then
 else
 tee "$R$NGINX_SITE_AVAILABLE" > /dev/null <<EOF
 server {
-    listen 443 ssl;
+    listen 443 ssl;${NGINX_HTTP2}
     server_name ${DOMAIN};
 
     # One JSON line per request for a stats loader, beside the default access log.
