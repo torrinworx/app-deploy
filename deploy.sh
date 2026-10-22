@@ -102,6 +102,9 @@ echo ">> Shipping build $BUILD_ID to $SSH_HOST ..."
 "${SSH[@]}" "$SSH_HOST" "mkdir -p /var/www/$DOMAIN /var/www/downloads"
 if declare -F ship_env > /dev/null; then ship_env
 elif [[ -n "${PROD_ENV_FILE:-}" ]]; then "${SCP[@]}" "$PROD_ENV_FILE" "$SSH_HOST:/var/www/$DOMAIN/.env"; fi
+# The env file holds the app's secrets and only root's systemd reads it. scp keeps the mode a file
+# already has, and the first copies landed as 644, so every deploy sets it.
+"${SSH[@]}" "$SSH_HOST" "if [ -e /var/www/$DOMAIN/.env ]; then chmod 600 /var/www/$DOMAIN/.env; fi"
 "${SCP[@]}" ./build.zip "$SSH_HOST:/var/www/downloads/$DOMAIN-$BUILD_ID.zip"
 
 # SETUP_PASS names local variables setup.sh also gets. REMOTE_HOOK is a file of the app's that runs
