@@ -19,6 +19,11 @@ NGINX_PROXY_EXTRA=""
 NGINX_SSL="    include /etc/letsencrypt/options-ssl-nginx.conf;
     ssl_dhparam /etc/letsencrypt/ssl-dhparams.pem;"
 NGINX_XFF='$proxy_add_x_forwarded_for'
+# nginx.conf turns gzip on but compresses only HTML, so a TLS site adds the bundle, the styles,
+# the data and the feeds. A hook's write_tls_site can use it; NGINX_GZIP="" in deploy.conf drops it.
+NGINX_GZIP="
+    gzip_types text/plain text/css text/javascript application/javascript application/json image/svg+xml application/xml application/rss+xml application/atom+xml application/feed+json;
+    gzip_vary on;"
 UNIT_AFTER=network.target
 UNIT_UNIT_EXTRA=""
 UNIT_SERVICE_EXTRA=""
@@ -240,6 +245,7 @@ server {
     ssl_certificate     ${CERT_LIVE_DIR}/fullchain.pem;
     ssl_certificate_key ${CERT_LIVE_DIR}/privkey.pem;
 ${NGINX_SSL}
+${NGINX_GZIP}
 ${NGINX_SERVER_EXTRA}
     location / {
         proxy_pass http://localhost:${PORT};
