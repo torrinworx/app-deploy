@@ -53,44 +53,79 @@ if printf '%s\n' 1.25.1 "$(nginx -v 2>&1 | sed -n 's|.*nginx/\([0-9.]*\).*|\1|p'
 # after_install (the release is in place with its dependencies), after_service, write_tls_site.
 if declare -F before_stop > /dev/null; then before_stop; fi
 
-systemctl stop "$SERVICE" || echo "skipped stop $SERVICE"
-
-if declare -F before_release > /dev/null; then before_release; fi
-
-# KEEP_PREVIOUS=1 keeps the release this replaces in deploy.prev, with its node_modules, for a
-# rollback (deploy.sh's, with ROLLBACK=1). One is kept. The first deploy has none to keep. A hook sets
-# SKIP_ROTATE=1 when deploy.prev must stay as it is.
-SWAPPED=0
-if [[ "${KEEP_PREVIOUS:-}" == "1" ]]; then
-	if [[ "${SKIP_ROTATE:-}" != "1" && -d "$R$DEPLOY_DIR" && -n "$(ls -A "$R$DEPLOY_DIR" 2>/dev/null)" ]]; then
-		rm -rf "$R$PREV_DIR"
-		mv "$R$DEPLOY_DIR" "$R$PREV_DIR"
-		SWAPPED=1
+# SWAP=1: the release goes up beside the one serving, in slot a or b on its own port, and nothing stops
+# until it has passed. /var/www/<domain>/live names the slot serving and deploy is a link to it, so a
+# path through deploy still works. Slot a takes PORT and slot b PORT + 1.
+BASE="/var/www/${DOMAIN}"
+RELEASE_DIR="$DEPLOY_DIR"
+if [[ "${SWAP:-}" == "1" ]]; then
+	LIVE="$(cat "$R$BASE/live" 2>/dev/null || true)"
+	NEXT=b
+	[[ "$LIVE" != "b" ]] || NEXT=a
+	RELEASE_DIR="$BASE/$NEXT"
+	# A deploy that died part way may have left this slot running.
+	systemctl stop "${SERVICE}@${NEXT}" 2>/dev/null || true
+	rm -rf "$R$RELEASE_DIR"
+	mkdir -p "$R$RELEASE_DIR"
+	shopt -s dotglob nullglob
+	mv "$BUILD_DIR"/* "$R$RELEASE_DIR"/ || echo "no files to move from $BUILD_DIR"
+	# KEEP_ASSETS: an open tab still asks for the files its build named. The release leaving keeps all of
+	# its own, whatever their age, counted from today. What it carried itself goes after two weeks.
+	if [[ -n "${KEEP_ASSETS:-}" ]]; then
+		ls -A "$R$RELEASE_DIR/$KEEP_ASSETS" 2>/dev/null > "$R$RELEASE_DIR/.own-assets" || true
+		if [[ -d "$R$DEPLOY_DIR/$KEEP_ASSETS" ]]; then
+			mkdir -p "$R$RELEASE_DIR/$KEEP_ASSETS"
+			for file in "$R$DEPLOY_DIR/$KEEP_ASSETS"/*; do
+				name="$(basename "$file")"
+				[[ ! -e "$R$RELEASE_DIR/$KEEP_ASSETS/$name" ]] || continue
+				if [[ ! -f "$R$DEPLOY_DIR/.own-assets" ]] || grep -qxF "$name" "$R$DEPLOY_DIR/.own-assets"; then
+					cp "$file" "$R$RELEASE_DIR/$KEEP_ASSETS/$name"
+				elif [[ -n "$(find "$file" -mtime -14)" ]]; then
+					cp -a "$file" "$R$RELEASE_DIR/$KEEP_ASSETS/$name"
+				fi
+			done
+		fi
 	fi
-	mkdir -p "$R$DEPLOY_DIR"
 else
-	mkdir -p "$R$DEPLOY_DIR"
-	rm -rf "$R$DEPLOY_DIR"/*
-fi
-shopt -s dotglob nullglob
-mv "$BUILD_DIR"/* "$R$DEPLOY_DIR"/ || echo "no files to move from $BUILD_DIR"
+	systemctl stop "$SERVICE" || echo "skipped stop $SERVICE"
 
-if [[ ! -f "$R$DEPLOY_DIR/run.sh" ]]; then
-	echo "ERROR: $DEPLOY_DIR/run.sh not found"
+	if declare -F before_release > /dev/null; then before_release; fi
+
+	# KEEP_PREVIOUS=1 keeps the release this replaces in deploy.prev, with its node_modules, for a
+	# rollback (deploy.sh's, with ROLLBACK=1). One is kept. The first deploy has none to keep. A hook sets
+	# SKIP_ROTATE=1 when deploy.prev must stay as it is.
+	SWAPPED=0
+	if [[ "${KEEP_PREVIOUS:-}" == "1" ]]; then
+		if [[ "${SKIP_ROTATE:-}" != "1" && -d "$R$DEPLOY_DIR" && -n "$(ls -A "$R$DEPLOY_DIR" 2>/dev/null)" ]]; then
+			rm -rf "$R$PREV_DIR"
+			mv "$R$DEPLOY_DIR" "$R$PREV_DIR"
+			SWAPPED=1
+		fi
+		mkdir -p "$R$DEPLOY_DIR"
+	else
+		mkdir -p "$R$DEPLOY_DIR"
+		rm -rf "$R$DEPLOY_DIR"/*
+	fi
+	shopt -s dotglob nullglob
+	mv "$BUILD_DIR"/* "$R$DEPLOY_DIR"/ || echo "no files to move from $BUILD_DIR"
+fi
+
+if [[ ! -f "$R$RELEASE_DIR/run.sh" ]]; then
+	echo "ERROR: $RELEASE_DIR/run.sh not found"
 	exit 1
 fi
-chmod +x "$R$DEPLOY_DIR/run.sh"
+chmod +x "$R$RELEASE_DIR/run.sh"
 
 # SETUP_INSTALL installs the dependencies once, here, rather than on every start of the service,
 # which took 20 to 30 seconds and raced the health poll. node_modules stays inside the release, so
 # deploy.prev keeps its own and a rollback starts at once.
 if [[ -n "${SETUP_INSTALL:-}" ]]; then
-	echo ">> Installing production deps in $DEPLOY_DIR ..."
+	echo ">> Installing production deps in $RELEASE_DIR ..."
 	if [[ -n "$NVM_NODE" ]]; then
 		. ~/.nvm/nvm.sh
 		nvm use "$NVM_NODE"
 	fi
-	( cd "$R$DEPLOY_DIR" && eval "$SETUP_INSTALL" )
+	( cd "$R$RELEASE_DIR" && eval "$SETUP_INSTALL" )
 fi
 
 if declare -F after_install > /dev/null; then after_install; fi
@@ -107,6 +142,34 @@ if [[ -z "${PORT:-}" ]]; then
 	exit 1
 fi
 
+PROXY_TO="localhost:${PORT}"
+if [[ "${SWAP:-}" == "1" ]]; then
+	UPSTREAM="${DOMAIN//./_}_app"
+	UPSTREAM_FILE="/etc/nginx/conf.d/${DOMAIN}-upstream.conf"
+	PROXY_TO="$UPSTREAM"
+	slot_port() { if [[ "$1" == "b" ]]; then echo $((PORT + 1)); else echo "$PORT"; fi; }
+	mkdir -p "$R$(dirname "$UPSTREAM_FILE")"
+	point_nginx() { printf 'upstream %s {\n    server 127.0.0.1:%s;\n}\n' "$UPSTREAM" "$1" | tee "$R$UPSTREAM_FILE" > /dev/null; }
+	NEXT_PORT="$(slot_port "$NEXT")"
+	echo "PORT=$(slot_port a)" > "$R$BASE/a.env"
+	echo "PORT=$(slot_port b)" > "$R$BASE/b.env"
+	cat << EOF | tee "$R/etc/systemd/system/${SERVICE}@.service" > /dev/null
+[Unit]
+Description=${DOMAIN} slot %i
+After=${UNIT_AFTER}
+${UNIT_UNIT_EXTRA}
+[Service]
+Type=simple
+ExecStart=${BASE}/%i/run.sh
+WorkingDirectory=${BASE}/%i
+Restart=always
+EnvironmentFile=${ENV_FILE}
+EnvironmentFile=${BASE}/%i.env
+${UNIT_SERVICE_EXTRA}
+[Install]
+WantedBy=multi-user.target
+EOF
+else
 cat << EOF | tee "$R/etc/systemd/system/${SERVICE}.service" > /dev/null
 [Unit]
 Description=${DOMAIN}
@@ -122,6 +185,7 @@ ${UNIT_SERVICE_EXTRA}
 [Install]
 WantedBy=multi-user.target
 EOF
+fi
 
 # BACKUPS: one nightly job per entry, "job|script|at|what|timer|after|wants|status". A oneshot
 # service runs scripts/<script> from the release, a timer fires it at <at> UTC. Type=oneshot with no
@@ -179,8 +243,45 @@ if (( ${#BACKUPS[@]} )); then
 fi
 
 systemctl daemon-reload
-systemctl enable "$SERVICE"
-systemctl restart "$SERVICE"
+if [[ "${SWAP:-}" == "1" ]]; then
+	# Until the swap, anything that stops this deploy leaves the old release serving and nginx on it.
+	abandon() {
+		echo "the new release did not go live, so ${LIVE:-the old release} keeps serving" >&2
+		if [[ -n "$LIVE" ]]; then point_nginx "$(slot_port "$LIVE")"; else point_nginx "$PORT"; fi
+		# A hook may have reloaded nginx onto the new release already.
+		systemctl reload nginx || true
+		systemctl stop "${SERVICE}@${NEXT}" || true
+		# Gone, so rollback.sh can never put a refused release live.
+		rm -rf "$R$RELEASE_DIR"
+	}
+	trap abandon EXIT
+	systemctl start "${SERVICE}@${NEXT}"
+	answers=""
+	for attempt in $(seq 1 "${SWAP_WAIT:-90}"); do
+		answers="$(curl -s -m 3 "http://127.0.0.1:${NEXT_PORT}/api/health" || true)"
+		[[ "$answers" != *"\"ok\":true"* || "$answers" != *"${BUILD_ID:-}"* ]] || break
+		answers=""
+		sleep 2
+	done
+	if [[ -z "$answers" ]]; then
+		journalctl -u "${SERVICE}@${NEXT}" -n 40 --no-pager >&2 || true
+		echo "ERROR: the new release never answered on port ${NEXT_PORT}" >&2
+		exit 1
+	fi
+	# SWAP_CHECK runs in the release against SLOT_URL, and a failure ends the deploy here.
+	if [[ -n "${SWAP_CHECK:-}" ]]; then
+		(
+			set +u
+			[[ -z "$NVM_NODE" ]] || { . ~/.nvm/nvm.sh; nvm use "$NVM_NODE"; }
+			cd "$R$RELEASE_DIR"
+			SLOT_URL="http://127.0.0.1:${NEXT_PORT}" eval "$SWAP_CHECK"
+		)
+	fi
+	point_nginx "$NEXT_PORT"
+else
+	systemctl enable "$SERVICE"
+	systemctl restart "$SERVICE"
+fi
 
 if declare -F after_service > /dev/null; then after_service; fi
 
@@ -201,7 +302,7 @@ server {
     }
 
     location / {
-        proxy_pass http://localhost:${PORT};
+        proxy_pass http://${PROXY_TO};
         proxy_set_header Host \$host;
         proxy_set_header X-Real-IP \$remote_addr;
         proxy_set_header X-Forwarded-For ${NGINX_XFF};
@@ -248,7 +349,7 @@ ${NGINX_SSL}
 ${NGINX_GZIP}
 ${NGINX_SERVER_EXTRA}
     location / {
-        proxy_pass http://localhost:${PORT};
+        proxy_pass http://${PROXY_TO};
         proxy_set_header Host \$host;
         proxy_set_header X-Real-IP \$remote_addr;
         proxy_set_header X-Forwarded-For ${NGINX_XFF};
@@ -294,3 +395,57 @@ fi
 nginx -t
 [[ "${NGINX_HARDEN:-}" != "1" ]] || systemctl enable nginx > /dev/null 2>&1 || true
 systemctl "$NGINX_RELOAD" nginx
+
+# The swap itself was the reload above. Requests under way finish on the old release, then it stops.
+if [[ "${SWAP:-}" == "1" ]]; then
+	trap - EXIT
+	# Named first: nginx is on this slot now, so whatever happens next, the next deploy must not take it.
+	echo "$NEXT" > "$R$BASE/live"
+	sleep "${SWAP_DRAIN:-2}"
+	if [[ -n "$LIVE" ]]; then
+		systemctl stop "${SERVICE}@${LIVE}" || echo ">> WARNING: could not stop ${SERVICE}@${LIVE}" >&2
+		systemctl disable "${SERVICE}@${LIVE}" > /dev/null 2>&1 || true
+	else
+		# The first swap: the release in deploy becomes slot a, and the plain unit goes.
+		systemctl stop "$SERVICE" || true
+		systemctl disable "$SERVICE" > /dev/null 2>&1 || true
+		rm -f "$R/etc/systemd/system/${SERVICE}.service"
+		rm -rf "$R$BASE/a"
+		if [[ -d "$R$DEPLOY_DIR" && ! -L "$R$DEPLOY_DIR" ]]; then mv "$R$DEPLOY_DIR" "$R$BASE/a"; fi
+		systemctl daemon-reload
+	fi
+	systemctl enable "${SERVICE}@${NEXT}" > /dev/null 2>&1
+	ln -sfn "$NEXT" "$R$DEPLOY_DIR.new"
+	mv -T "$R$DEPLOY_DIR.new" "$R$DEPLOY_DIR"
+	# rollback.sh puts the other slot back the same way: it starts, answers, nginx moves, this one stops.
+	cat > "$R$BASE/rollback.sh" <<EOF
+#!/usr/bin/env bash
+set -euo pipefail
+live="\$(cat ${BASE}/live)"
+back=a; port=${PORT}
+if [[ "\$live" == a ]]; then back=b; port=$((PORT + 1)); fi
+[[ -x ${BASE}/\$back/run.sh ]] || { echo "no release in slot \$back" >&2; exit 1; }
+systemctl start ${SERVICE}@\$back
+for attempt in \$(seq 1 45); do
+	if curl -s -m 3 http://127.0.0.1:\$port/api/health | grep -q '"ok":true'; then
+		printf 'upstream ${UPSTREAM} {\\n    server 127.0.0.1:%s;\\n}\\n' "\$port" > ${UPSTREAM_FILE}
+		nginx -t
+		systemctl reload nginx
+		sleep 2
+		systemctl stop ${SERVICE}@\$live
+		systemctl disable ${SERVICE}@\$live
+		systemctl enable ${SERVICE}@\$back
+		ln -sfn \$back ${DEPLOY_DIR}.new
+		mv -T ${DEPLOY_DIR}.new ${DEPLOY_DIR}
+		echo "\$back" > ${BASE}/live
+		echo "slot \$back is live"
+		exit 0
+	fi
+	sleep 2
+done
+systemctl stop ${SERVICE}@\$back
+echo "slot \$back never answered, so slot \$live keeps serving" >&2
+exit 1
+EOF
+	chmod +x "$R$BASE/rollback.sh"
+fi

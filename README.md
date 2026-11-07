@@ -77,3 +77,13 @@ played droplet gets `PORT=3000` when the app ships no env file, only the `PORT` 
 copies, and the names of one it pipes (an app whose deploy hook pipes it), each value set replaced by `played`. The
 `GATE` runs for real; `SKIP_TESTS=1` skips it.
 
+## Deploying with no downtime
+
+`SWAP=1` in deploy.conf puts each release in slot `a` (port `PORT`) or `b` (`PORT + 1`) beside the one
+serving, under the unit `<service>@<slot>`. It waits for `/api/health` to name the build, runs
+`SWAP_CHECK` in the release with `SLOT_URL` set, moves nginx to it through an upstream in
+`/etc/nginx/conf.d/<domain>-upstream.conf`, and stops the old slot `SWAP_DRAIN` seconds later (2). Any
+failure before that stops the new release and leaves the old one serving. `live` names the slot, `deploy`
+links to it, and `rollback.sh` in the app's base directory puts the other slot back the same way.
+`KEEP_ASSETS` names a directory whose last two weeks of files carry over, for a tab left open. A hook
+writes `proxy_pass http://${PROXY_TO};`. An app without `SWAP` keeps its one unit and its restart.

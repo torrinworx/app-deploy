@@ -173,6 +173,7 @@ done
 echo "not verified: $HEALTH_URL answers build '${live:-nothing}', not $BUILD_ID" >&2
 if [[ "${ROLLBACK:-}" == "1" ]]; then
 	echo "rolling back to the release setup.sh kept" >&2
+	if [[ "${SWAP:-}" == "1" ]]; then "${SSH[@]}" "$SSH_HOST" "bash /var/www/$DOMAIN/rollback.sh"; exit 1; fi
 	"${SSH[@]}" "$SSH_HOST" "set -e; systemctl stop ${SERVICE:-$DOMAIN}; if [[ -d /var/www/$DOMAIN/deploy.prev ]]; then rm -rf /var/www/$DOMAIN/deploy; mv /var/www/$DOMAIN/deploy.prev /var/www/$DOMAIN/deploy; fi; systemctl start ${SERVICE:-$DOMAIN}; journalctl -u ${SERVICE:-$DOMAIN} -n 40 --no-pager"
 fi
 exit 1
