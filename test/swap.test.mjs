@@ -163,6 +163,38 @@ test('a health answer for another build is not this release', () => {
 	rmSync(play.scratch, { recursive: true, force: true });
 });
 
+// A setup run whose curl answers `body` for every health ask, as a release that started but is broken
+// would. Built from the same pieces as the test above.
+const answering = (play, name, body) => {
+	const fake = join(play.scratch, `fake-${name}`);
+	mkdirSync(fake);
+	writeFileSync(join(fake, 'curl'), `#!/usr/bin/env bash\nprintf '%s' '${body}'\n`, { mode: 0o755 });
+	const build = join(play.scratch, name);
+	mkdirSync(build);
+	writeFileSync(join(build, 'deploy.conf'), 'DOMAIN=site.test\nPORT=3999\nSTATS_LOG=s\nENTRY=m\nNVM_NODE=\nSWAP=1\nSWAP_DRAIN=0\nSWAP_WAIT=1\n');
+	writeFileSync(join(build, 'run.sh'), '');
+	return spawnSync('bash', ['-c', `PATH=${fake}:$PATH bash "$0" "$1"`, join(repo, 'setup.sh'), build], { encoding: 'utf8', env: { ...process.env, BUILD_ID: name, DROPLET_ROOT: play.root, DRY_RUN_LOG: play.log, PATH: `${join(repo, 'dry-run/on-droplet')}:${join(repo, 'dry-run')}:${process.env.PATH}`, HOME: join(repo, 'dry-run/on-droplet/home') } });
+};
+
+test('a release that says it is not ok is not this release, whatever a check inside its answer says', () => {
+	const play = droplet();
+	assert.equal(deploy(play, 'one').status, 0);
+	const run = answering(play, 'two', '{"ok":false,"info":{"build":"two"},"checks":{"backup":{"ok":true}}}');
+	assert.notEqual(run.status, 0);
+	assert.match(run.stderr, /never answered/);
+	assert.equal(readFileSync(base(play.root, 'live'), 'utf8').trim(), 'b');
+	rmSync(play.scratch, { recursive: true, force: true });
+});
+
+test('a build named anywhere but info.build is not this release', () => {
+	const play = droplet();
+	assert.equal(deploy(play, 'one').status, 0);
+	const run = answering(play, 'two', '{"ok":true,"info":{"build":"one"},"note":"two"}');
+	assert.notEqual(run.status, 0);
+	assert.equal(readFileSync(base(play.root, 'live'), 'utf8').trim(), 'b');
+	rmSync(play.scratch, { recursive: true, force: true });
+});
+
 const rollback = (play, env = {}) => {
 	const script = readFileSync(base(play.root, 'rollback.sh'), 'utf8').replaceAll('/var/www/', `${play.root}/var/www/`).replaceAll('/etc/nginx/', `${play.root}/etc/nginx/`);
 	return spawnSync('bash', ['-c', script], { encoding: 'utf8', timeout: 30_000, env: { ...process.env, ...env, DROPLET_ROOT: play.root, DRY_RUN_LOG: play.log, PATH: `${join(repo, 'dry-run/on-droplet')}:${join(repo, 'dry-run')}:${process.env.PATH}`, HOME: join(repo, 'dry-run/on-droplet/home') } });
@@ -181,6 +213,20 @@ test('rollback.sh starts the other slot, moves nginx once it answers, then stops
 	assert.match(upstream(play.root), /upstream site_test_app \{\n {4}server 127\.0\.0\.1:3999;\n\}\n/);
 	assert.equal(readFileSync(base(play.root, 'live'), 'utf8').trim(), 'a');
 	assert.equal(readlinkSync(base(play.root, 'deploy')), 'a');
+	rmSync(play.scratch, { recursive: true, force: true });
+});
+
+test('rollback.sh does not move to a slot that says it is not ok, whatever a check inside its answer says', () => {
+	const play = droplet();
+	assert.equal(deploy(play, 'one').status, 0);
+	const fake = join(play.scratch, 'fake-rollback');
+	mkdirSync(fake);
+	writeFileSync(join(fake, 'curl'), `#!/usr/bin/env bash\nprintf '%s' '{"ok":false,"checks":{"backup":{"ok":true}}}'\n`, { mode: 0o755 });
+	const script = readFileSync(base(play.root, 'rollback.sh'), 'utf8').replaceAll('/var/www/', `${play.root}/var/www/`).replaceAll('/etc/nginx/', `${play.root}/etc/nginx/`).replace('seq 1 45', 'seq 1 1');
+	const run = spawnSync('bash', ['-c', script], { encoding: 'utf8', timeout: 30_000, env: { ...process.env, DROPLET_ROOT: play.root, DRY_RUN_LOG: play.log, PATH: `${fake}:${join(repo, 'dry-run/on-droplet')}:${join(repo, 'dry-run')}:${process.env.PATH}`, HOME: join(repo, 'dry-run/on-droplet/home') } });
+	assert.notEqual(run.status, 0);
+	assert.match(run.stderr, /never answered/);
+	assert.equal(readFileSync(base(play.root, 'live'), 'utf8').trim(), 'b');
 	rmSync(play.scratch, { recursive: true, force: true });
 });
 

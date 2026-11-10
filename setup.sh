@@ -256,10 +256,18 @@ if [[ "${SWAP:-}" == "1" ]]; then
 	}
 	trap abandon EXIT
 	systemctl start "${SERVICE}@${NEXT}"
+	# The answer is read as JSON: its own top-level ok, and info.build naming this release. Matched as
+	# text, an ok inside a check (a backup's status) passed a release whose own ok was false.
 	answers=""
 	for attempt in $(seq 1 "${SWAP_WAIT:-90}"); do
 		answers="$(curl -s -m 3 "http://127.0.0.1:${NEXT_PORT}/api/health" || true)"
-		[[ "$answers" != *"\"ok\":true"* || "$answers" != *"${BUILD_ID:-}"* ]] || break
+		printf '%s' "$answers" | python3 -c '
+import json, sys
+try: body = json.load(sys.stdin)
+except ValueError: sys.exit(1)
+info = body.get("info") if isinstance(body, dict) else None
+sys.exit(0 if isinstance(body, dict) and body.get("ok") is True and (not sys.argv[1] or isinstance(info, dict) and info.get("build") == sys.argv[1]) else 1)
+' "${BUILD_ID:-}" && break
 		answers=""
 		sleep 2
 	done
@@ -427,7 +435,12 @@ if [[ "\$live" == a ]]; then back=b; port=$((PORT + 1)); fi
 [[ -x ${BASE}/\$back/run.sh ]] || { echo "no release in slot \$back" >&2; exit 1; }
 systemctl start ${SERVICE}@\$back
 for attempt in \$(seq 1 45); do
-	if curl -s -m 3 http://127.0.0.1:\$port/api/health | grep -q '"ok":true'; then
+	if curl -s -m 3 http://127.0.0.1:\$port/api/health | python3 -c '
+import json, sys
+try: body = json.load(sys.stdin)
+except ValueError: sys.exit(1)
+sys.exit(0 if isinstance(body, dict) and body.get("ok") is True else 1)
+'; then
 		printf 'upstream ${UPSTREAM} {\\n    server 127.0.0.1:%s;\\n}\\n' "\$port" > ${UPSTREAM_FILE}
 		nginx -t
 		systemctl reload nginx

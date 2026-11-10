@@ -45,7 +45,7 @@ A bash file in the app root, sourced by all three scripts (so values only):
 | `SETUP_PASS` | deploy | Names of local variables passed on to `setup.sh` |
 | `REMOTE_HOOK` | deploy | A file run on the droplet right after `setup.sh`, with its exit code in `setup_rc`, which then decides the deploy's outcome |
 | `KEEP_PREVIOUS` | setup | `1` keeps the release it replaces in `deploy.prev`, with its `node_modules` |
-| `ROLLBACK` | deploy | `1` puts `deploy.prev` back when the health poll never names the build |
+| `ROLLBACK` | deploy | `1` puts the release before back when the health poll never names the build: `deploy.prev`, or with `SWAP` the other slot through `rollback.sh` |
 | `SETUP_INSTALL` | build, setup | The install command `setup.sh` runs in the release; `run.sh` then installs nothing |
 | `NVM_NODE` | build, setup | The nvm node version (25); empty means the droplet's own `/usr/bin/node` |
 | `RUN_SH` | build | The app's own `run.sh`, shipped in place of the one written here |
@@ -80,7 +80,8 @@ copies, and the names of one it pipes (an app whose deploy hook pipes it), each 
 ## Deploying with no downtime
 
 `SWAP=1` in deploy.conf puts each release in slot `a` (port `PORT`) or `b` (`PORT + 1`) beside the one
-serving, under the unit `<service>@<slot>`. It waits for `/api/health` to name the build, runs
+serving, under the unit `<service>@<slot>`. It waits for `/api/health` to answer JSON whose own `ok` is
+`true` and whose `info.build` names the build (a check's `ok` inside the answer does not count), runs
 `SWAP_CHECK` in the release with `SLOT_URL` set, moves nginx to it through an upstream in
 `/etc/nginx/conf.d/<domain>-upstream.conf`, and stops the old slot `SWAP_DRAIN` seconds later (2). Any
 failure before that stops the new release and leaves the old one serving. `live` names the slot, `deploy`
