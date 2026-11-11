@@ -142,7 +142,9 @@ if [[ -z "${PORT:-}" ]]; then
 	exit 1
 fi
 
-PROXY_TO="localhost:${PORT}"
+# 127.0.0.1, not localhost: nginx tries [::1] first, where no app listens, and after a restart it
+# marks that address down and answers 502 for several seconds.
+PROXY_TO="127.0.0.1:${PORT}"
 if [[ "${SWAP:-}" == "1" ]]; then
 	UPSTREAM="${DOMAIN//./_}_app"
 	UPSTREAM_FILE="/etc/nginx/conf.d/${DOMAIN}-upstream.conf"

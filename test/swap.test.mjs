@@ -284,7 +284,7 @@ test('a site with no SWAP keeps the plain unit and its restart', () => {
 	for (const pem of ['fullchain.pem', 'privkey.pem']) writeFileSync(join(root, 'etc/letsencrypt/live/site.test', pem), '');
 	const run = spawnSync('bash', [join(repo, 'setup.sh'), build], { encoding: 'utf8', env: { ...process.env, DROPLET_ROOT: root, DRY_RUN_LOG: join(scratch, 'log'), PATH: `${join(repo, 'dry-run/on-droplet')}:${join(repo, 'dry-run')}:${process.env.PATH}`, HOME: join(repo, 'dry-run/on-droplet/home') } });
 	assert.equal(run.status, 0, run.stderr.slice(-1500));
-	assert.match(readFileSync(join(root, 'etc/nginx/sites-available/site.test'), 'utf8'), /proxy_pass http:\/\/localhost:3999;/);
+	assert.match(readFileSync(join(root, 'etc/nginx/sites-available/site.test'), 'utf8'), /proxy_pass http:\/\/127\.0\.0\.1:3999;/);
 	assert.ok(existsSync(join(root, 'etc/systemd/system/site.test.service')));
 	assert.ok(readFileSync(join(scratch, 'log'), 'utf8').includes('systemctl restart site.test'));
 	rmSync(scratch, { recursive: true, force: true });
