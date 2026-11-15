@@ -9,6 +9,10 @@ The build, deploy and setup scripts for aweft apps, kept once instead of once pe
   never does, after putting the previous release back when the app asks for that).
 - `setup.sh`: runs on the droplet. The release (and the one before it), the dependencies, the
   systemd unit, the nightly backups, the certificate, the nginx site.
+- `provision.sh`: runs once, as root, on a new droplet before its first deploy: the packages, Node for
+  every user (no nvm), ufw (22, 80, 443), fail2ban, automatic security updates, SSH by one root key
+  alone, a 500 MB journal and 2 GB of swap. It makes no site user (`setup.sh` does, from `SITE_USER`),
+  no database or role, and no backup or stats user.
 - `dry-run/`: what stands in for ssh, scp, curl, systemctl, nginx, certbot and apt-get during a dry
   run; `dry-run/on-droplet/` does the same for what setup.sh runs on the droplet (npm, node, nvm,
   useradd and the like).
