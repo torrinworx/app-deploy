@@ -17,7 +17,7 @@ export DEBIAN_FRONTEND=noninteractive
 # A new droplet runs its own first-boot updates, holding apt's lock for a few minutes.
 cloud-init status --wait > /dev/null 2>&1 || true
 apt-get -o DPkg::Lock::Timeout=600 update -qq
-apt-get -o DPkg::Lock::Timeout=600 install -y -qq nginx certbot postgresql sqlite3 ufw fail2ban unattended-upgrades jq curl xz-utils
+apt-get -o DPkg::Lock::Timeout=600 install -y -qq nginx certbot postgresql sqlite3 ufw fail2ban unattended-upgrades jq curl xz-utils unzip
 
 # Node from nodejs.org, checked against its published sum, for every user: a site's user has no nvm.
 if [[ "$(/usr/local/bin/node -v 2>/dev/null)" != "$NODE_VERSION" ]]; then
@@ -42,6 +42,32 @@ EOF
 rm -f /etc/ssh/sshd_config.d/50-cloud-init.conf
 sshd -t
 systemctl reload ssh
+
+# A request for a name no site serves gets no answer (444), on 80 and 443, not Ubuntu's welcome page.
+rm -f /etc/nginx/sites-enabled/default
+if [[ ! -f /etc/nginx/ssl/default.crt ]]; then
+	install -d -m 700 /etc/nginx/ssl
+	openssl req -x509 -nodes -newkey rsa:2048 -days 3650 -subj /CN=default -keyout /etc/nginx/ssl/default.key -out /etc/nginx/ssl/default.crt 2> /dev/null
+fi
+cat > /etc/nginx/conf.d/000-catchall.conf <<'EOF'
+server {
+  listen 80 default_server;
+  listen [::]:80 default_server;
+  server_name _;
+  return 444;
+}
+
+server {
+  listen 443 ssl default_server;
+  listen [::]:443 ssl default_server;
+  server_name _;
+  ssl_certificate     /etc/nginx/ssl/default.crt;
+  ssl_certificate_key /etc/nginx/ssl/default.key;
+  return 444;
+}
+EOF
+nginx -t 2> /dev/null
+systemctl reload nginx
 
 ufw default deny incoming > /dev/null
 ufw default allow outgoing > /dev/null
