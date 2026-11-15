@@ -47,7 +47,9 @@ A bash file in the app root, sourced by all three scripts (so values only):
 | `KEEP_PREVIOUS` | setup | `1` keeps the release it replaces in `deploy.prev`, with its `node_modules` |
 | `ROLLBACK` | deploy | `1` puts the release before back when the health poll never names the build: `deploy.prev`, or with `SWAP` the other slot through `rollback.sh` |
 | `SETUP_INSTALL` | build, setup | The install command `setup.sh` runs in the release; `run.sh` then installs nothing |
-| `NVM_NODE` | build, setup | The nvm node version (25); empty means the droplet's own `/usr/bin/node` |
+| `NVM_NODE` | build, setup | The nvm node version (25); empty means the droplet's own `node` on the PATH |
+| `SITE_USER` | setup | The user the unit and its nightly jobs run as, made when missing, with systemd's hardening (`ProtectSystem=strict`, `ProtectHome`, `PrivateTmp`, `NoNewPrivileges` and the rest). The release and the env file stay root's, so the app reads its code and cannot change it. Needs `NVM_NODE=""` and `SETUP_INSTALL` (the release is root's, so the service cannot install at start), refused before anything stops otherwise |
+| `SITE_WRITABLE` | setup | A bash list of the paths a `SITE_USER` may write, `SITE_WRITABLE=(/var/lib/myapp)` (`ReadWritePaths`), made and given to the user on every deploy (a link gives the folder it points at), each an absolute path of plain characters; everything else on the disk is read-only to it, apart from a private `/tmp` |
 | `RUN_SH` | build | The app's own `run.sh`, shipped in place of the one written here |
 | `MANIFEST` | build | `full` ships the app's `package.json` and lock instead of the trimmed manifest |
 | `AFTER_SHIP` | build | Commands run once the trimmed copy and the stack are in `build/` |

@@ -29,8 +29,29 @@ UNIT_UNIT_EXTRA=""
 UNIT_SERVICE_EXTRA=""
 BACKUPS=()
 NVM_NODE=25
+SITE_USER=""
+SITE_WRITABLE=()
 . "$BUILD_DIR/deploy.conf"
 [[ -z "${SETUP_HOOK:-}" ]] || . "$BUILD_DIR/$SETUP_HOOK"
+# Checked before anything stops, so a refused deploy leaves the site serving.
+if [[ -n "$SITE_USER" ]]; then
+	if [[ -n "$NVM_NODE" ]]; then
+		echo "ERROR: SITE_USER needs NVM_NODE=\"\": root's nvm is not the user's" >&2
+		exit 1
+	fi
+	# The release is root's, so an install the service would run at start as the user cannot write it.
+	if [[ -z "${SETUP_INSTALL:-}" ]]; then
+		echo "ERROR: SITE_USER needs SETUP_INSTALL: the release is root's, so the dependencies go in here" >&2
+		exit 1
+	fi
+	for dir in "${SITE_WRITABLE[@]}"; do
+		# systemd splits ReadWritePaths on spaces, and an empty entry would chown from the root down.
+		if [[ ! "$dir" =~ ^/[A-Za-z0-9._/-]+$ ]]; then
+			echo "ERROR: SITE_WRITABLE entry [$dir] is not an absolute path of plain characters" >&2
+			exit 1
+		fi
+	done
+fi
 
 SERVICE="${SERVICE:-$DOMAIN}"
 : "${EMAIL:?deploy.conf gives no EMAIL, the address certbot registers the certificate under}"
@@ -116,6 +137,31 @@ if [[ ! -f "$R$RELEASE_DIR/run.sh" ]]; then
 fi
 chmod +x "$R$RELEASE_DIR/run.sh"
 
+# SITE_USER: the service and its nightly jobs run as this user, which may write only the paths in
+# SITE_WRITABLE. The release stays root's, so the app cannot change its own code. systemd reads the
+# env file before it drops to the user, so the file stays root's too.
+UNIT_USER=""
+if [[ -n "$SITE_USER" ]]; then
+	id -u "$SITE_USER" > /dev/null 2>&1 || useradd --system --no-create-home --home-dir "$BASE" --shell /usr/sbin/nologin "$SITE_USER"
+	for dir in "${SITE_WRITABLE[@]}"; do
+		mkdir -p "$R$dir"
+		chown -RH "$SITE_USER:$SITE_USER" "$R$dir"
+	done
+	UNIT_USER="User=${SITE_USER}
+Group=${SITE_USER}
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes"
+	(( ${#SITE_WRITABLE[@]} == 0 )) || UNIT_USER+="
+ReadWritePaths=${SITE_WRITABLE[*]}"
+fi
+
 # SETUP_INSTALL installs the dependencies once, here, rather than on every start of the service,
 # which took 20 to 30 seconds and raced the health poll. node_modules stays inside the release, so
 # deploy.prev keeps its own and a rollback starts at once.
@@ -167,6 +213,7 @@ WorkingDirectory=${BASE}/%i
 Restart=always
 EnvironmentFile=${ENV_FILE}
 EnvironmentFile=${BASE}/%i.env
+${UNIT_USER}
 ${UNIT_SERVICE_EXTRA}
 [Install]
 WantedBy=multi-user.target
@@ -183,6 +230,7 @@ ExecStart=${DEPLOY_DIR}/run.sh
 WorkingDirectory=${DEPLOY_DIR}
 Restart=always
 EnvironmentFile=${ENV_FILE}
+${UNIT_USER}
 ${UNIT_SERVICE_EXTRA}
 [Install]
 WantedBy=multi-user.target
@@ -201,7 +249,7 @@ for entry in "${BACKUPS[@]}"; do
 	if [[ -n "$NVM_NODE" ]]; then
 		exec_start="/bin/bash -lc '. ~/.nvm/nvm.sh && nvm use $NVM_NODE >/dev/null && node ${DEPLOY_DIR}/scripts/${script}'"
 	else
-		exec_start="/usr/bin/node ${DEPLOY_DIR}/scripts/${script}"
+		exec_start="$(command -v node) ${DEPLOY_DIR}/scripts/${script}"
 	fi
 	cat > "$R/etc/systemd/system/${SERVICE}-${job}.service" <<EOF
 [Unit]
@@ -215,6 +263,7 @@ ${BACKUP_TIMEOUT:+TimeoutStartSec=$BACKUP_TIMEOUT
 }WorkingDirectory=${DEPLOY_DIR}
 EnvironmentFile=${ENV_FILE}
 ExecStart=${exec_start}
+${UNIT_USER}
 EOF
 	cat > "$R/etc/systemd/system/${SERVICE}-${job}.timer" <<EOF
 [Unit]
