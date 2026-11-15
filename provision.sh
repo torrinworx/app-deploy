@@ -14,8 +14,10 @@ NODE_VERSION=v26.13.1
 NODE_SHA256=5c063e46bab0fbc1c17cc445d7ff129cbdcd0471be6ed83b6ab864f8143bc864
 
 export DEBIAN_FRONTEND=noninteractive
-apt-get update -qq
-apt-get install -y -qq nginx certbot postgresql sqlite3 ufw fail2ban unattended-upgrades jq curl xz-utils
+# A new droplet runs its own first-boot updates, holding apt's lock for a few minutes.
+cloud-init status --wait > /dev/null 2>&1 || true
+apt-get -o DPkg::Lock::Timeout=600 update -qq
+apt-get -o DPkg::Lock::Timeout=600 install -y -qq nginx certbot postgresql sqlite3 ufw fail2ban unattended-upgrades jq curl xz-utils
 
 # Node from nodejs.org, checked against its published sum, for every user: a site's user has no nvm.
 if [[ "$(/usr/local/bin/node -v 2>/dev/null)" != "$NODE_VERSION" ]]; then
