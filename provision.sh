@@ -85,10 +85,17 @@ EOF
 systemctl enable --now fail2ban > /dev/null 2>&1
 systemctl reload fail2ban
 
-# Security updates install on their own; nothing restarts the droplet by itself.
+# Security updates install on their own. A kernel or libc fix takes effect only after a restart, so
+# the droplet restarts itself when an update asks for one, at 09:00 UTC, early morning in North
+# America, when the fewest people are on the sites. The clock stays on UTC, because the
+# sites' own code and logs read it.
 cat > /etc/apt/apt.conf.d/20auto-upgrades <<'EOF'
 APT::Periodic::Update-Package-Lists "1";
 APT::Periodic::Unattended-Upgrade "1";
+EOF
+cat > /etc/apt/apt.conf.d/52unattended-upgrades-reboot <<'EOF'
+Unattended-Upgrade::Automatic-Reboot "true";
+Unattended-Upgrade::Automatic-Reboot-Time "09:00";
 EOF
 
 mkdir -p /etc/systemd/journald.conf.d
