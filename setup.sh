@@ -18,7 +18,8 @@ NGINX_SERVER_EXTRA=""
 NGINX_PROXY_EXTRA=""
 NGINX_SSL="    include /etc/letsencrypt/options-ssl-nginx.conf;
     ssl_dhparam /etc/letsencrypt/ssl-dhparams.pem;"
-NGINX_XFF='$proxy_add_x_forwarded_for'
+# The visitor's address as nginx saw it, never an address the visitor claims.
+NGINX_XFF='$remote_addr'
 # nginx.conf turns gzip on but compresses only HTML, so a TLS site adds the bundle, the styles,
 # the data and the feeds. A hook's write_tls_site can use it; NGINX_GZIP="" in deploy.conf drops it.
 NGINX_GZIP="

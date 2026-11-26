@@ -48,7 +48,7 @@ ssh)
 		say "$(quoted ssh "${opts[@]}" "$host") <remote script>"
 		while IFS= read -r line; do say "  | $line"; done <<< "$cmd"
 		(( tunnel )) || remote "$(rooted <<< "$cmd")"
-	elif [[ "$cmd" == "cat > "*".env"* ]]; then
+	elif [[ "$cmd" == *"cat > "*".env"* ]]; then
 		say "$(quoted ssh "${opts[@]}" "$host") $cmd"
 		played_env | remote "$(rooted <<< "$cmd")"
 	else

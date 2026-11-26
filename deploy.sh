@@ -101,9 +101,10 @@ if declare -F after_build > /dev/null; then after_build; fi
 echo ">> Shipping build $BUILD_ID to $SSH_HOST ..."
 "${SSH[@]}" "$SSH_HOST" "mkdir -p /var/www/$DOMAIN /var/www/downloads"
 if declare -F ship_env > /dev/null; then ship_env
-elif [[ -n "${PROD_ENV_FILE:-}" ]]; then "${SCP[@]}" "$PROD_ENV_FILE" "$SSH_HOST:/var/www/$DOMAIN/.env"; fi
-# The env file holds the app's secrets and only root's systemd reads it. scp keeps the mode a file
-# already has, and the first copies landed as 644, so every deploy sets it.
+# The env file holds the app's secrets and only root's systemd reads it. Piped under umask 077, a new
+# file is owner-only from the moment it exists; scp gave it the laptop file's mode until the chmod.
+elif [[ -n "${PROD_ENV_FILE:-}" ]]; then "${SSH[@]}" "$SSH_HOST" "umask 077; cat > /var/www/$DOMAIN/.env" < "$PROD_ENV_FILE"; fi
+# An env file a hook ships, or one from before, may still be 644.
 "${SSH[@]}" "$SSH_HOST" "if [ -e /var/www/$DOMAIN/.env ]; then chmod 600 /var/www/$DOMAIN/.env; fi"
 "${SCP[@]}" ./build.zip "$SSH_HOST:/var/www/downloads/$DOMAIN-$BUILD_ID.zip"
 
@@ -118,7 +119,7 @@ echo ">> Running setup on $SSH_HOST ..."
 set -euo pipefail
 ZIP="/var/www/downloads/${DOMAIN}-${BUILD_ID}.zip"
 DIR="/var/www/downloads/${DOMAIN}-${BUILD_ID}"
-TMP="/tmp/${DOMAIN}-setup-${BUILD_ID}.sh"
+TMP="$(mktemp)"
 
 rm -rf "$DIR"
 mkdir -p "$DIR"

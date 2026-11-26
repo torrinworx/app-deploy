@@ -58,9 +58,9 @@ A bash file in the app root, sourced by all three scripts (so values only):
 | `MANIFEST` | build | `full` ships the app's `package.json` and lock instead of the trimmed manifest |
 | `AFTER_SHIP` | build | Commands run once the trimmed copy and the stack are in `build/` |
 | `BACKUPS`, `BACKUP_TIMEOUT` | setup | Nightly oneshot jobs, one per `job\|script\|at\|what\|timer\|after\|wants\|status` entry; `status` names a file whose absence runs the job once at install |
-| `SERVICE`, `EMAIL` | setup | The unit's name (default `DOMAIN`) and certbot's address |
+| `SERVICE`, `EMAIL` | setup | The unit's name (default `DOMAIN`), and the address certbot registers the certificate under (required) |
 | `NGINX_HARDEN` | setup | `1` restarts a dead nginx (a systemd drop-in) and uses `reload-or-restart` |
-| `NGINX_SSL`, `NGINX_XFF` | setup | Replace certbot's two nginx include lines, and the `X-Forwarded-For` value (`$remote_addr` overwrites) |
+| `NGINX_SSL`, `NGINX_XFF` | setup | Replace certbot's two nginx include lines, and the `X-Forwarded-For` value (default `$remote_addr`, the address nginx saw; `$proxy_add_x_forwarded_for` appends to what the visitor sent) |
 | `NGINX_GZIP` | setup | The gzip lines in the TLS server block: JS, CSS, JSON, SVG, XML and feeds, beside the HTML nginx.conf already compresses. `""` drops them, for a site that writes its own: nginx refuses a second `gzip_vary`, so a deploy.conf or hook with gzip lines of its own sets this to `""` or drops its lines when its pin moves |
 
 The setup hook (`SETUP_HOOK`) may also define `before_stop`, `before_release` (the service is

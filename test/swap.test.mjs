@@ -29,7 +29,7 @@ const droplet = () => {
 const deploy = ({ scratch, root, log }, name, { extra = '', env = {}, hook = '' } = {}) => {
 	const build = join(scratch, name);
 	mkdirSync(join(build, 'dist/assets'), { recursive: true });
-	writeFileSync(join(build, 'deploy.conf'), `DOMAIN=site.test\nPORT=3999\nSTATS_LOG=site.stats.log\nENTRY=main.js\nNVM_NODE=\nSWAP=1\nSWAP_DRAIN=0\nSWAP_WAIT=2\nKEEP_ASSETS=dist/assets\n${extra}\n`);
+	writeFileSync(join(build, 'deploy.conf'), `DOMAIN=site.test\nEMAIL=certs@site.test\nPORT=3999\nSTATS_LOG=site.stats.log\nENTRY=main.js\nNVM_NODE=\nSWAP=1\nSWAP_DRAIN=0\nSWAP_WAIT=2\nKEEP_ASSETS=dist/assets\n${extra}\n`);
 	if (hook) { writeFileSync(join(build, 'hook.sh'), hook); writeFileSync(join(build, 'deploy.conf'), 'SETUP_HOOK=hook.sh\n', { flag: 'a' }); }
 	writeFileSync(join(build, 'run.sh'), '#!/usr/bin/env bash\n');
 	writeFileSync(join(build, 'package.json'), '{}');
@@ -154,7 +154,7 @@ test('a health answer for another build is not this release', () => {
 	const run = spawnSync('bash', ['-c', `PATH=${script}:$PATH bash "$0" "$1"`, join(repo, 'setup.sh'), (() => {
 		const build = join(play.scratch, 'two');
 		mkdirSync(build);
-		writeFileSync(join(build, 'deploy.conf'), 'DOMAIN=site.test\nPORT=3999\nSTATS_LOG=s\nENTRY=m\nNVM_NODE=\nSWAP=1\nSWAP_DRAIN=0\nSWAP_WAIT=1\n');
+		writeFileSync(join(build, 'deploy.conf'), 'DOMAIN=site.test\nEMAIL=certs@site.test\nPORT=3999\nSTATS_LOG=s\nENTRY=m\nNVM_NODE=\nSWAP=1\nSWAP_DRAIN=0\nSWAP_WAIT=1\n');
 		writeFileSync(join(build, 'run.sh'), '');
 		return build;
 	})()], { encoding: 'utf8', env: { ...process.env, BUILD_ID: 'two', DROPLET_ROOT: play.root, DRY_RUN_LOG: play.log, PATH: `${join(repo, 'dry-run/on-droplet')}:${join(repo, 'dry-run')}:${process.env.PATH}`, HOME: join(repo, 'dry-run/on-droplet/home') } });
@@ -171,7 +171,7 @@ const answering = (play, name, body) => {
 	writeFileSync(join(fake, 'curl'), `#!/usr/bin/env bash\nprintf '%s' '${body}'\n`, { mode: 0o755 });
 	const build = join(play.scratch, name);
 	mkdirSync(build);
-	writeFileSync(join(build, 'deploy.conf'), 'DOMAIN=site.test\nPORT=3999\nSTATS_LOG=s\nENTRY=m\nNVM_NODE=\nSWAP=1\nSWAP_DRAIN=0\nSWAP_WAIT=1\n');
+	writeFileSync(join(build, 'deploy.conf'), 'DOMAIN=site.test\nEMAIL=certs@site.test\nPORT=3999\nSTATS_LOG=s\nENTRY=m\nNVM_NODE=\nSWAP=1\nSWAP_DRAIN=0\nSWAP_WAIT=1\n');
 	writeFileSync(join(build, 'run.sh'), '');
 	return spawnSync('bash', ['-c', `PATH=${fake}:$PATH bash "$0" "$1"`, join(repo, 'setup.sh'), build], { encoding: 'utf8', env: { ...process.env, BUILD_ID: name, DROPLET_ROOT: play.root, DRY_RUN_LOG: play.log, PATH: `${join(repo, 'dry-run/on-droplet')}:${join(repo, 'dry-run')}:${process.env.PATH}`, HOME: join(repo, 'dry-run/on-droplet/home') } });
 };
@@ -278,7 +278,7 @@ test('a site with no SWAP keeps the plain unit and its restart', () => {
 	const build = join(scratch, 'build');
 	for (const dir of ['etc/systemd/system', 'etc/nginx/sites-available', 'etc/nginx/sites-enabled', 'etc/letsencrypt/live/site.test', 'var/www/site.test']) mkdirSync(join(root, dir), { recursive: true });
 	mkdirSync(build);
-	writeFileSync(join(build, 'deploy.conf'), 'DOMAIN=site.test\nPORT=3999\nSTATS_LOG=site.stats.log\nENTRY=main.js\nNVM_NODE=\n');
+	writeFileSync(join(build, 'deploy.conf'), 'DOMAIN=site.test\nEMAIL=certs@site.test\nPORT=3999\nSTATS_LOG=site.stats.log\nENTRY=main.js\nNVM_NODE=\n');
 	writeFileSync(join(build, 'run.sh'), '');
 	writeFileSync(join(root, 'var/www/site.test/.env'), 'PORT=3999\n');
 	for (const pem of ['fullchain.pem', 'privkey.pem']) writeFileSync(join(root, 'etc/letsencrypt/live/site.test', pem), '');

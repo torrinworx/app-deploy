@@ -20,7 +20,7 @@ const siteFor = (extra) => {
 		mkdirSync(join(root, dir), { recursive: true });
 	}
 	mkdirSync(build);
-	writeFileSync(join(build, 'deploy.conf'), `DOMAIN=site.test\nPORT=3999\nSTATS_LOG=site.stats.log\nENTRY=main.js\n${extra}\n`);
+	writeFileSync(join(build, 'deploy.conf'), `DOMAIN=site.test\nEMAIL=certs@site.test\nPORT=3999\nSTATS_LOG=site.stats.log\nENTRY=main.js\n${extra}\n`);
 	writeFileSync(join(build, 'run.sh'), '#!/usr/bin/env bash\n');
 	writeFileSync(join(build, 'package.json'), '{}');
 	writeFileSync(join(root, 'var/www/site.test/.env'), 'PORT=3999\n');

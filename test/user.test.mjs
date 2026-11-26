@@ -18,7 +18,7 @@ const setup = (extra) => {
 	const build = join(scratch, 'build');
 	for (const dir of ['etc/systemd/system', 'etc/nginx/sites-available', 'etc/nginx/sites-enabled', 'etc/letsencrypt/live/site.test', 'var/www/site.test']) mkdirSync(join(root, dir), { recursive: true });
 	mkdirSync(build);
-	writeFileSync(join(build, 'deploy.conf'), `DOMAIN=site.test\nSTATS_LOG=site.stats.log\nENTRY=main.js\n${extra}\n`);
+	writeFileSync(join(build, 'deploy.conf'), `DOMAIN=site.test\nEMAIL=certs@site.test\nSTATS_LOG=site.stats.log\nENTRY=main.js\n${extra}\n`);
 	writeFileSync(join(build, 'run.sh'), '');
 	writeFileSync(join(root, 'var/www/site.test/.env'), 'PORT=3999\n');
 	for (const pem of ['fullchain.pem', 'privkey.pem']) writeFileSync(join(root, 'etc/letsencrypt/live/site.test', pem), '');
